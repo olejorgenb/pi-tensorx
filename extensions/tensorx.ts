@@ -448,10 +448,11 @@ function fromStoredModel(model: StoredModel): RegisteredModel {
 	};
 }
 
-// Dynamic catalog hook. pi calls this without network access on startup and
-// after credential changes, and with it when the user opens /model or runs
-// `pi update --models`. Persisting means the next session starts from the stored
-// catalog instead of an empty list.
+// Dynamic catalog hook. pi calls this without network access while a session is
+// being created and after credential changes, and with it in the background once
+// interactive or RPC mode is up, when the user opens /model, and after a /login.
+// Not from `pi update --models`: that command never loads extensions. Persisting
+// means the next session starts from the stored catalog instead of an empty list.
 //
 // context.credential carries whatever pi resolved for this provider: a key saved
 // through /login, or TENSORX_API_KEY via the `$TENSORX_API_KEY` registration
@@ -499,10 +500,11 @@ type FetchFunction = typeof globalThis.fetch;
 // Rewrite a 429 body into one readable sentence.
 //
 // Inference errors reach the user as `429: <body>`: pi's openai-completions
-// adapter composes that from the OpenAI SDK's APIError, which is raised before
-// pi's `after_provider_response` hook runs, so the `retry-after` and
-// `x-ratelimit-*` headers never surface anywhere. A fetch wrapper is the one
-// place where the headers and the body are both still in hand.
+// adapter composes that from the OpenAI SDK's APIError, without the
+// `retry-after` and `x-ratelimit-*` headers. pi's `after_provider_response` hook
+// is no substitute: it sees error responses only since pi 1.6.1, gets no body,
+// and cannot change the message. A fetch wrapper is the one place where the
+// headers and the body are both in hand and the message can still be changed.
 //
 // The replacement body is plain text on purpose: the SDK folds a non-JSON body
 // into the error message verbatim, while a JSON one is re-serialized and
@@ -530,7 +532,7 @@ function withRateLimitDetail(inner: FetchFunction = fetch): FetchFunction {
 
 type StreamSimple = NonNullable<ProviderConfig["streamSimple"]>;
 
-// pi has no hook for the provider's HTTP responses, so the extension takes over
+// pi has no hook that can rewrite an HTTP response, so the extension takes over
 // the stream call to inject the fetch above and hands it straight back to pi's
 // own openai-completions implementation.
 //
@@ -547,7 +549,7 @@ const streamSimple: StreamSimple = (model, context, options) =>
 	completionsApi.streamSimple(model, context, { ...options, fetch: withRateLimitDetail(options?.fetch) });
 
 export default async function (pi: ExtensionAPI) {
-	// Pi does not invoke refreshModels in non-interactive modes (e.g.
+	// Pi gives refreshModels no network access in one-shot modes (`pi -p`,
 	// `pi --list-models`), so pre-fetch with the environment key when it is set —
 	// at load there is no session context to resolve a saved credential from, so
 	// the environment is the only key source available here. The pre-fetch uses a
