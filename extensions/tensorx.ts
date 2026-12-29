@@ -53,7 +53,10 @@ interface TensorXModel {
 }
 
 // Derived from ProviderConfig to avoid a direct @earendil-works/pi-ai dependency.
-type ThinkingLevelMap = NonNullable<NonNullable<ProviderConfig["models"]>[number]["thinkingLevelMap"]>;
+// Newer pi versions also model image and classifier entries; only chat models
+// have `reasoning`.
+type ChatModelConfig = Extract<NonNullable<ProviderConfig["models"]>[number], { reasoning: boolean }>;
+type ThinkingLevelMap = NonNullable<ChatModelConfig["thinkingLevelMap"]>;
 
 type RegisteredModel = {
 	id: string;
@@ -404,7 +407,13 @@ function readCachedModels(): RegisteredModel[] | undefined {
 // Derived from ProviderConfig to avoid a direct @earendil-works/pi-ai dependency.
 type RefreshContext = Parameters<NonNullable<ProviderConfig["refreshModels"]>>[0];
 type StoredCatalog = NonNullable<Parameters<RefreshContext["publish"]>[0]["persist"]>;
-type StoredModel = StoredCatalog["models"][number];
+type AnyStoredModel = StoredCatalog["models"][number];
+type StoredModel = Extract<AnyStoredModel, { reasoning: boolean }>;
+
+// This extension only ever stores chat models; the guard narrows pi's wider type.
+function isStoredChatModel(model: AnyStoredModel): model is StoredModel {
+	return "reasoning" in model;
+}
 
 // The models pi currently knows about. Seeded at load, replaced by a successful
 // refresh, and returned by refreshModels() when a refresh can't improve on it —
@@ -449,7 +458,7 @@ function fromStoredModel(model: StoredModel): RegisteredModel {
 // below — pi's api-key auth falls back to the env var itself, so there is no
 // need to read process.env here.
 async function refreshModels(context: RefreshContext): Promise<RegisteredModel[]> {
-	const stored = context.stored?.models;
+	const stored = context.stored?.models.filter(isStoredChatModel);
 	// Publish the restore rather than assigning directly: publication is
 	// generation-checked, so a superseded refresh can't overwrite a newer list.
 	if (stored?.length) {
